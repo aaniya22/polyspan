@@ -20,8 +20,11 @@ REFRESH_LOG = resolve(os.path.join('logs', 'refresh.log'))
 DAILY_LOG = resolve(os.path.join('logs', 'daily.log'))
 
 def validate_configs():
-    """Validate required configuration files."""
+    """Check everything that can be checked without contacting Google. Returns (errors, warnings)."""
+    from services.outreach_service import load_mapping
+    from services.tracking_settings import load_settings
     errors = []
+    warnings = []
 
     if not GOOGLE_SHEET_ID:
         errors.append("GOOGLE_SHEET_ID not set in .env")
@@ -35,7 +38,22 @@ def validate_configs():
     if not os.path.exists(RESUME_PATH):
         errors.append(f"Resume file not found: {RESUME_PATH}")
 
-    return errors
+    try:
+        cfg = load_mapping()
+    except (FileNotFoundError, ValueError) as e:
+        errors.append(str(e))
+    else:
+        templates = EmailTemplateService(TEMPLATES_DIR)
+        for problem in templates.send_problems(template_names(cfg)):
+            # sample text only warns here; a missing template is an error
+            (warnings if templates.EXAMPLE_MARKER in problem else errors).append(problem)
+
+    try:
+        load_settings()
+    except ValueError as e:
+        errors.append(str(e))
+
+    return errors, warnings
 
 def build_store(settings=None):
     from services.tracking_settings import load_settings
@@ -255,7 +273,10 @@ def main():
 
     if args.mode == 'validate':
         logger.info("Validating configurations...")
-        errors = validate_configs()
+        errors, warnings = validate_configs()
+
+        for warning in warnings:
+            print(f"Warning: {warning}")
 
         if errors:
             print("Configuration validation FAILED:")
